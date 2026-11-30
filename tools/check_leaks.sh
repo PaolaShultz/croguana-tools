@@ -2,8 +2,8 @@
 # Refuse secrets, private paths, e-mail addresses, env files and big or binary artifacts.
 # --all: scan the working tree; default: scan staged files (pre-commit hook).
 set -uo pipefail
-cd "$(git rev-parse --show-toplevel 2>/dev/null || dirname "$0")/.." 2>/dev/null || true
-cd "$(dirname "$0")/.."
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "check_leaks: not inside a git repo"; exit 1; }
+cd "$top"
 if [ "${1:-}" = "--all" ]; then files=$(git ls-files -co --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*'); else files=$(git diff --cached --name-only --diff-filter=ACM); fi
 bad=0
 ALLOW_BIN='^judge-rs-fast/gen/flags\.bin$'
