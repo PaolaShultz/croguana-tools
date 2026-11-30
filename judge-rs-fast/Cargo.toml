@@ -1,0 +1,25 @@
+[package]
+name = "judge-rs-fast"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+memchr = "2"
+hashbrown = { version = "0.15", default-features = false, features = ["inline-more"] }
+foldhash = "0.1"
+mimalloc = { version = "0.1", default-features = false }
+simdutf8 = "0.1"
+parquet = { version = "57", default-features = false, features = ["zstd", "snap"], optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[features]
+prof = []
+default = ["parquet"]
+sysalloc = []

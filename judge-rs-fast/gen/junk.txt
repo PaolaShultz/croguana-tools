@@ -1,0 +1,35 @@
+L	cookie
+L	kolačić
+L	kolačiće
+L	prijavite se
+L	registrirajte se
+L	sva prava pridržana
+L	all rights reserved
+L	javascript
+L	kliknite ovdje
+L	klikni ovdje
+L	pretplatite se
+L	newsletter
+L	politika privatnosti
+L	uvjeti korištenja
+L	dodaj u košaricu
+L	podijelite na
+L	podijeli na
+L	share on
+L	facebook
+L	twitter
+L	instagram
+L	whatsapp
+L	pročitajte još
+L	pročitajte i
+L	povezane vijesti
+D	komentari (
+L	ostavite komentar
+L	odgovori ↓
+A	tagovi:
+A	oznake:
+L	�
+EMAIL
+L	https://
+L	http://
+L	www.

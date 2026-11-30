@@ -1,0 +1,20 @@
+# deny by default: only tracked tool code (added by export_tools.sh) belongs here
+target/
+target-*/
+*.pt
+*.bin
+!judge-rs-fast/gen/flags.bin
+*.safetensors
+*.gguf
+*.parquet
+*.jsonl
+*.jsonl.gz
+*.u16
+*.out
+*.log
+.env
+.env.*
+__pycache__/
+*.pyc
+.claude/
+scratch/
