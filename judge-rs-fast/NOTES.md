@@ -168,13 +168,18 @@ number. Command-line flags (`--list-ok`, `--min-words`, `--max-words`) override 
 
 | section | keys |
 |---|---|
-| `[clean]` | `strip_placeholders` (`__WORD__`), `junk_lines` (master switch), `junk_builtin`, `junk_email`, `junk_contains = [...]` and `junk_line_start = [...]` (extra boilerplate phrases; ASCII case-insensitive, other letters as written or upper/lower), `dedup_lines` |
+| `[clean]` | `strip_placeholders` (`__WORD__`), `junk_lines` (master switch), `junk_email`, the full boilerplate phrase lists `junk_contains` (31 built-in: cookie, prijavite se, facebook, …), `junk_line_start` (`tagovi:`, `oznake:`), `junk_before_number` (`komentari (` + digit), `junk_ignore` (drop phrases without rewriting a list), `dedup_lines` |
+| `[markers]` | the full word lists `serbian` (56), `croatian` (55), `archaic` (12) and `ignore`; patterns `word` (exact), `word*` (prefix), `*part*` (contains, ≤ 8 chars), whole words, case-insensitive |
 | `[rules]` | one `true/false` per rejection reason: `cyrillic`, `length`, `non_prose`, `capitalisation`, `word_length`, `function_words`, `repetition`, `fragmented_lines`, `exclamation`, `serbian_markers`, `archaic`, `diacritics` (`empty` is always on; with `length = false` the 65,535-word cap still applies) |
 | `[limits]` | every threshold: `min_words`, `max_words`, `min_alpha`, `max_digit`, `max_upper`, `min/max_mean_word`, `min_stop`, `max_top3gram`, `max_dup3gram`, `min_end_punct`, `max_short_lines` (+ `_list` variants and `list_ok`), `max_excl_per_100_words`, `serbian_min`, `serbian_vs_croatian`, `archaic_min`, `archaic_per_word`, `min_diacritics_per_100_words` |
 | `[chars]` | `cyrillic_chars` + `cyrillic_ignore`, `diacritic_chars` + `diacritic_ignore` (any chars in U+0080–U+07FF, so e.g. Greek can be added to the reject set), `end_punct`, `stop_words` + `stop_words_add` + `stop_words_ignore` (casefolded, at most 16 bytes each) |
 
+Setting a list replaces it: to add one entry, copy the list from `--print-config` and append to it; to remove one,
+use the `ignore` key. New letters (e.g. `y`, `ü`) are fine: their case class is the letter plus its simple
+upper/lower form, up to 63 distinct letters across all marker lists.
+
 ```toml
-# example: keep list-like PDF text, accept Slovenian (no đ/ć), extra boilerplate phrase
+# example: keep list-like PDF text, accept Slovenian (no đ/ć), drop one Serbian marker
 [rules]
 serbian_markers = false
 [limits]
@@ -182,12 +187,12 @@ list_ok = true
 min_words = 50
 [chars]
 diacritic_ignore = "ćĆđĐ"
-[clean]
-junk_contains = ["preuzmi aplikaciju"]
+[markers]
+ignore = ["fudbal*"]
 ```
 
-Not configurable yet: the Serbian/Croatian/archaic marker word lists and the built-in junk patterns (both are compiled
-from `heuristics.py` regexes by `gen_tables.py`; they can be switched off and extended with `junk_*`, not edited).
+The default lists come from `gen/junk.txt` and `gen/markers.txt` (compiled from the `heuristics.py` regexes by
+`gen_tables.py`), so only the defaults are guaranteed Python-identical; edited lists follow the same matching rules.
 Checked: with no config and with `--print-config` output as config, output is sha256-identical to the previous binary
 (itself identical to Python) on all five equivalence samples (61k docs), at the same speed; each switch was tested on
 FineWeb-2 30k and hand-made documents.

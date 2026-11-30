@@ -19,11 +19,17 @@ pub struct Config {
     // [clean]
     pub strip_placeholders: bool,
     pub junk_lines: bool,
-    pub junk_builtin: bool,
     pub junk_email: bool,
     pub junk_contains: Vec<String>,
     pub junk_line_start: Vec<String>,
+    pub junk_before_number: Vec<String>,
+    pub junk_ignore: Vec<String>,
     pub dedup_lines: bool,
+    // [markers]
+    pub serbian: Vec<String>,
+    pub croatian: Vec<String>,
+    pub archaic_words: Vec<String>,
+    pub markers_ignore: Vec<String>,
     // [rules]
     pub cyrillic: bool,
     pub length: bool,
@@ -70,6 +76,27 @@ pub struct Config {
     pub stop_words_ignore: Vec<String>,
 }
 
+/// built-in junk literals of one kind (gen/junk.txt: L contains, A line start, D followed by a digit)
+fn junk_kind(k: &str) -> Vec<String> {
+    crate::JUNK.lines().filter_map(|l| l.split_once('\t')).filter(|(a, _)| *a == k).map(|(_, b)| b.to_string()).collect()
+}
+
+/// built-in marker words of one list as patterns (gen/markers.txt: E word, P word*, C *word*)
+fn marker_list(name: &str) -> Vec<String> {
+    crate::MARKERS
+        .lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split('\t').collect();
+            (v[0] == name).then(|| match v[1] {
+                "E" => v[2].to_string(),
+                "P" => format!("{}*", v[2]),
+                "C" => format!("*{}*", v[2]),
+                k => panic!("marker kind {k}"),
+            })
+        })
+        .collect()
+}
+
 fn hexchars(s: &str) -> String {
     s.lines().map(|l| char::from_u32(u32::from_str_radix(l.trim(), 16).unwrap()).unwrap()).collect()
 }
@@ -79,11 +106,16 @@ impl Default for Config {
         Config {
             strip_placeholders: true,
             junk_lines: true,
-            junk_builtin: true,
-            junk_email: true,
-            junk_contains: Vec::new(),
-            junk_line_start: Vec::new(),
+            junk_email: crate::JUNK.lines().any(|l| l == "EMAIL"),
+            junk_contains: junk_kind("L"),
+            junk_line_start: junk_kind("A"),
+            junk_before_number: junk_kind("D"),
+            junk_ignore: Vec::new(),
             dedup_lines: true,
+            serbian: marker_list("SERBIAN"),
+            croatian: marker_list("CROATIAN"),
+            archaic_words: marker_list("ARCHAIC"),
+            markers_ignore: Vec::new(),
             cyrillic: true,
             length: true,
             non_prose: true,
@@ -148,9 +180,20 @@ impl Config {
         if self.max_words > HARD_MAX_WORDS {
             return Err(format!("limits.max_words must be <= {HARD_MAX_WORDS} (trigram ids are 16-bit)"));
         }
-        for s in self.junk_contains.iter().chain(&self.junk_line_start) {
+        for s in self.junk_contains.iter().chain(&self.junk_line_start).chain(&self.junk_before_number) {
             if s.is_empty() || s.contains('\n') {
                 return Err("junk phrases must be non-empty single lines".into());
+            }
+        }
+        for (_, l) in self.marker_lists() {
+            for m in l {
+                let core = m.strip_prefix('*').and_then(|x| x.strip_suffix('*')).or(m.strip_suffix('*')).unwrap_or(m);
+                if core.is_empty() || core.contains('*') {
+                    return Err(format!("marker {m:?}: use word, word* (prefix) or *part* (contains)"));
+                }
+                if m.starts_with('*') && core.chars().count() > 8 {
+                    return Err(format!("marker {m:?}: a *contains* part is at most 8 characters"));
+                }
             }
         }
         Ok(())
@@ -188,10 +231,15 @@ impl Config {
         match key {
             "clean.strip_placeholders" => b!(strip_placeholders),
             "clean.junk_lines" => b!(junk_lines),
-            "clean.junk_builtin" => b!(junk_builtin),
             "clean.junk_email" => b!(junk_email),
             "clean.junk_contains" => l!(junk_contains),
             "clean.junk_line_start" => l!(junk_line_start),
+            "clean.junk_before_number" => l!(junk_before_number),
+            "clean.junk_ignore" => l!(junk_ignore),
+            "markers.serbian" => l!(serbian),
+            "markers.croatian" => l!(croatian),
+            "markers.archaic" => l!(archaic_words),
+            "markers.ignore" => l!(markers_ignore),
             "clean.dedup_lines" => b!(dedup_lines),
             "rules.cyrillic" => b!(cyrillic),
             "rules.length" => b!(length),
@@ -239,6 +287,24 @@ impl Config {
         Ok(())
     }
 
+    /// Effective junk phrases (kind L / A / D) after junk_ignore; empty when junk_lines is off.
+    pub fn junk_lists(&self) -> Vec<(&'static str, Vec<&str>)> {
+        if !self.junk_lines {
+            return Vec::new();
+        }
+        let ig = &self.junk_ignore;
+        vec![
+            ("L", keep(&self.junk_contains, ig)),
+            ("A", keep(&self.junk_line_start, ig)),
+            ("D", keep(&self.junk_before_number, ig)),
+        ]
+    }
+    /// The three marker lists after markers.ignore, as (name, patterns).
+    pub fn marker_lists(&self) -> Vec<(&'static str, Vec<&str>)> {
+        let ig = &self.markers_ignore;
+        vec![("serbian", keep(&self.serbian, ig)), ("croatian", keep(&self.croatian, ig)), ("archaic", keep(&self.archaic_words, ig))]
+    }
+
     /// Effective character sets / word list after the *_ignore / *_add overrides.
     pub fn cyrillic_set(&self) -> Vec<char> {
         minus(&self.cyrillic_chars, &self.cyrillic_ignore)
@@ -268,11 +334,12 @@ impl Config {
         );
         o.push_str("[clean]   # text cleaning before the rules\n");
         kb(&mut o, "strip_placeholders", self.strip_placeholders, "remove __WORD__ tokens");
-        kb(&mut o, "junk_lines", self.junk_lines, "drop boilerplate lines (master switch for the three below)");
-        kb(&mut o, "junk_builtin", self.junk_builtin, "built-in phrases: cookie, prijavite se, all rights reserved, ...");
+        kb(&mut o, "junk_lines", self.junk_lines, "drop boilerplate lines (master switch for the junk_* keys)");
         kb(&mut o, "junk_email", self.junk_email, "lines containing an e-mail address");
-        kl(&mut o, "junk_contains", &self.junk_contains, "extra: drop a line containing any of these (ASCII case-insensitive, other letters as written or upper/lower)");
-        kl(&mut o, "junk_line_start", &self.junk_line_start, "extra: drop a line starting with any of these");
+        kl(&mut o, "junk_contains", &self.junk_contains, "drop a line containing any of these (case-insensitive)");
+        kl(&mut o, "junk_line_start", &self.junk_line_start, "drop a line starting with any of these");
+        kl(&mut o, "junk_before_number", &self.junk_before_number, "drop a line where one is followed by a digit");
+        kl(&mut o, "junk_ignore", &self.junk_ignore, "phrases removed from the three lists above without rewriting them");
         kb(&mut o, "dedup_lines", self.dedup_lines, "drop exact repeated lines (case-insensitive)");
         o.push_str("\n[rules]   # true = the rule can reject a document; 'empty' is always on\n");
         kb(&mut o, "cyrillic", self.cyrillic, "any char of chars.cyrillic_chars rejects the document");
@@ -287,6 +354,13 @@ impl Config {
         kb(&mut o, "serbian_markers", self.serbian_markers, "Serbian vs Croatian marker words");
         kb(&mut o, "archaic", self.archaic, "archaic orthography markers");
         kb(&mut o, "diacritics", self.diacritics, "min_diacritics_per_100_words");
+        o.push_str(
+            "\n[markers]   # whole words, case-insensitive: \"word\" exact, \"word*\" prefix, \"*part*\" contains (part <= 8 chars)\n",
+        );
+        kl(&mut o, "serbian", &self.serbian, "Serbian / ekavian words (rules.serbian_markers)");
+        kl(&mut o, "croatian", &self.croatian, "Croatian counterparts, the other side of the serbian_vs_croatian ratio");
+        kl(&mut o, "archaic", &self.archaic_words, "pre-1960s 'ie' spellings (rules.archaic)");
+        kl(&mut o, "ignore", &self.markers_ignore, "patterns removed from the three lists without rewriting them");
         o.push_str("\n[limits]\n");
         kb(&mut o, "list_ok", self.list_ok, "use the *_list values for fragmented_lines (same as --list-ok)");
         ku(&mut o, "min_words", self.min_words, "words = \\w+ runs after cleaning");
@@ -320,6 +394,10 @@ impl Config {
         kl(&mut o, "stop_words_ignore", &self.stop_words_ignore, "");
         o
     }
+}
+
+fn keep<'a>(v: &'a [String], ignore: &[String]) -> Vec<&'a str> {
+    v.iter().filter(|x| !ignore.contains(x)).map(|x| x.as_str()).collect()
 }
 
 fn minus(set: &str, ign: &str) -> Vec<char> {
@@ -587,5 +665,9 @@ mod tests {
         assert!(c.apply("[chars]\nend_punct = \".!\" # ok\n[rules]\nlength = false\n").is_ok());
         assert_eq!(c.end_punct, ".!");
         assert!(!c.length);
+        assert!(Config::default().apply("[markers]\nserbian = [\"*a\"]\n").is_err());
+        assert!(Config::default().apply("[markers]\narchaic = [\"*abcdefghi*\"]\n").is_err());
+        assert!(Config::default().apply("[markers]\nserbian = [\"a*b\"]\n").is_err());
+        assert!(Config::default().apply("[markers]\nserbian = [\"brate\", \"jbg*\", \"*rieč*\"]\n").is_ok());
     }
 }

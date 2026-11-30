@@ -232,7 +232,7 @@ struct Tables {
     trie: Vec<[u16; 64]>,
     trie_prefix: Vec<u8>,
     trie_exact: Vec<u8>,
-    archaic_contains: Vec<(usize, u64, u64)>, // (len, mask, packed symbols)
+    archaic_contains: Vec<(usize, u64, u64, u8)>, // 'contains' markers: (len, mask, packed symbols, marker bit)
 }
 
 const FOLD_DENSE: u32 = 0x2000;
@@ -311,8 +311,42 @@ impl Tables {
                 reps.push(r);
             }
         }
+        // chars of configured junk phrases (non-ASCII) and marker patterns that the generated classes lack: the class
+        // is the char plus its single-char lower/upper forms (simple case folding; the built-in lists never get here)
+        let mut need: Vec<char> = Vec::new();
+        for (_, l) in cfg.junk_lists() {
+            for p in l {
+                need.extend(p.chars().filter(|c| !c.is_ascii()));
+            }
+        }
+        for (_, l) in cfg.marker_lists() {
+            for p in l {
+                need.extend(p.chars().filter(|&c| c != '*'));
+            }
+        }
+        for ch in need {
+            let c = ch as u32;
+            if members.iter().any(|&(m, _)| m == c) {
+                continue;
+            }
+            let single = |v: Vec<char>| if v.len() == 1 { v[0] } else { ch };
+            let lo = single(ch.to_lowercase().collect());
+            let up = single(ch.to_uppercase().collect());
+            let r = members.iter().find(|&&(m, _)| m == lo as u32 || m == up as u32).map_or(lo as u32, |&(_, r)| r);
+            for x in [ch, lo, up] {
+                if !members.iter().any(|&(m, _)| m == x as u32) {
+                    members.push((x as u32, r));
+                }
+            }
+            if !reps.contains(&r) {
+                reps.push(r);
+            }
+        }
         reps.sort();
-        assert!(reps.len() < 64);
+        if reps.len() >= 64 {
+            eprintln!("config: marker/junk lists use too many distinct letters ({}, at most 63)", reps.len());
+            std::process::exit(2);
+        }
         let sym = |r: u32| (reps.iter().position(|&x| x == r).unwrap() + 1) as u8;
         let mut sym_ascii = [0u8; 128];
         let mut sym_other = Vec::new();
@@ -351,42 +385,23 @@ impl Tables {
         // junk alternatives -> one ASCII-case-insensitive Aho-Corasick automaton over the raw UTF-8 bytes
         let mut pats: Vec<Vec<u8>> = Vec::new();
         let mut ac_kind = Vec::new();
-        let mut has_email = false;
-        let junk_src: Vec<String> = if !cfg.junk_lines {
-            Vec::new()
-        } else {
-            let mut v: Vec<String> =
-                if cfg.junk_builtin { JUNK.lines().filter(|l| *l != "EMAIL").map(String::from).collect() } else { Vec::new() };
-            has_email = cfg.junk_email && JUNK.lines().any(|l| l == "EMAIL");
-            v.extend(cfg.junk_contains.iter().map(|x| format!("X\t{x}")));
-            v.extend(cfg.junk_line_start.iter().map(|x| format!("Y\t{x}")));
-            v
-        };
+        let has_email = cfg.junk_lines && cfg.junk_email;
+        let junk_src: Vec<String> =
+            cfg.junk_lists().into_iter().flat_map(|(k, l)| l.into_iter().map(move |x| format!("{k}\t{x}"))).collect();
         for l in junk_src.iter().map(|s| s.as_str()) {
             let (k, lit) = l.split_once('\t').unwrap();
-            let (kind, user) = match k {
-                "L" => (K_LIT, false),
-                "A" => (K_ANCHOR, false),
-                "D" => (K_DEC, false),
-                "X" => (K_LIT, true),
-                "Y" => (K_ANCHOR, true),
+            let kind = match k {
+                "L" => K_LIT,
+                "A" => K_ANCHOR,
+                "D" => K_DEC,
                 _ => panic!("junk kind"),
             };
-            // expand non-ASCII literal chars into their (lower, upper) class members; config phrases use the char
-            // as written plus its single-char lower/upper forms
+            // expand non-ASCII literal chars into their (lower, upper) class members
             let mut variants: Vec<Vec<u8>> = vec![if kind == K_ANCHOR { b"\n".to_vec() } else { Vec::new() }];
             for ch in lit.chars() {
                 let c = ch as u32;
                 let opts: Vec<u32> = if c < 128 {
                     vec![(c as u8).to_ascii_lowercase() as u32]
-                } else if user {
-                    let mut o = vec![c];
-                    for x in ch.to_lowercase().chain(ch.to_uppercase()) {
-                        if ch.to_lowercase().count() == 1 && ch.to_uppercase().count() == 1 && !o.contains(&(x as u32)) {
-                            o.push(x as u32);
-                        }
-                    }
-                    o
                 } else {
                     let r = members.iter().find(|&&(m, _)| m == c).unwrap().1;
                     members.iter().filter(|&&(_, rr)| rr == r).map(|&(m, _)| m).collect()
@@ -464,29 +479,44 @@ impl Tables {
         let mut trie_prefix = vec![0u8];
         let mut trie_exact = vec![0u8];
         let mut archaic_contains = Vec::new();
-        for l in MARKERS.lines() {
-            let mut it = l.split('\t');
-            let (name, kind, lit) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
-            let bit = match name {
-                "SERBIAN" => M_SR,
-                "CROATIAN" => M_HR,
-                "ARCHAIC" => M_AR,
-                _ => panic!("marker"),
-            };
+        let marker_src: Vec<(u8, &str, &str)> = cfg
+            .marker_lists()
+            .into_iter()
+            .flat_map(|(name, l)| {
+                let bit = match name {
+                    "serbian" => M_SR,
+                    "croatian" => M_HR,
+                    _ => M_AR,
+                };
+                l.into_iter().map(move |p| {
+                    if p.len() >= 3 && p.starts_with('*') && p.ends_with('*') {
+                        (bit, "C", &p[1..p.len() - 1])
+                    } else if let Some(x) = p.strip_suffix('*') {
+                        (bit, "P", x)
+                    } else {
+                        (bit, "E", p)
+                    }
+                })
+            })
+            .collect();
+        for &(bit, kind, lit) in &marker_src {
             let syms: Vec<u8> = lit
                 .chars()
                 .map(|ch| {
                     let c = ch as u32;
+                    if flags[c as usize] & WORD == 0 {
+                        eprintln!("config: marker {lit:?}: {ch:?} is not a word character (markers match whole words)");
+                        std::process::exit(2);
+                    }
                     let r = members.iter().find(|&&(m, _)| m == c).unwrap().1;
                     sym(r)
                 })
                 .collect();
             if kind == "C" {
-                assert_eq!(bit, M_AR);
                 assert!((1..=8).contains(&syms.len()));
                 let pat = syms.iter().fold(0u64, |h, &s| (h << 8) | s as u64);
                 let mask = if syms.len() == 8 { u64::MAX } else { (1u64 << (8 * syms.len())) - 1 };
-                archaic_contains.push((syms.len(), mask, pat));
+                archaic_contains.push((syms.len(), mask, pat, bit));
                 continue;
             }
             let mut node = 0usize;
@@ -513,7 +543,7 @@ impl Tables {
         for &(c, sy) in &sym_other {
             sym_dense[c as usize] = sy;
         }
-        let contains_last = archaic_contains.iter().fold(0u64, |m, &(_, _, pat)| m | (1u64 << (pat & 0xff)));
+        let contains_last = archaic_contains.iter().fold(0u64, |m, &(_, _, pat, _)| m | (1u64 << (pat & 0xff)));
         let stop_words = cfg.stop_set();
         let slots = (4 * stop_words.len()).next_power_of_two().max(STOP_SLOTS_MIN);
         let stop_shift = 64 - slots.trailing_zeros();
@@ -671,9 +701,9 @@ impl Tables {
             // rolling window of the last 8 symbols against the packed 'contains' literals
             h = (h << 8) | s as u64;
             if (self.contains_last >> s) & 1 != 0 {
-                for &(l, mask, pat) in &self.archaic_contains {
+                for &(l, mask, pat, bit) in &self.archaic_contains {
                     if nsym >= l && h & mask == pat {
-                        bits |= M_AR;
+                        bits |= bit;
                     }
                 }
             }

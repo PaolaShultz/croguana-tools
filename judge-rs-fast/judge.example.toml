@@ -7,11 +7,16 @@
 
 [clean]   # text cleaning before the rules
 strip_placeholders = true   # remove __WORD__ tokens
-junk_lines = true   # drop boilerplate lines (master switch for the three below)
-junk_builtin = true   # built-in phrases: cookie, prijavite se, all rights reserved, ...
+junk_lines = true   # drop boilerplate lines (master switch for the junk_* keys)
 junk_email = true   # lines containing an e-mail address
-junk_contains = []   # extra: drop a line containing any of these (ASCII case-insensitive, other letters as written or upper/lower)
-junk_line_start = []   # extra: drop a line starting with any of these
+junk_contains = [   # drop a line containing any of these (case-insensitive)
+  "cookie", "kolačić", "kolačiće", "prijavite se", "registrirajte se", "sva prava pridržana", "all rights reserved", "javascript", "kliknite ovdje", "klikni ovdje", "pretplatite se", "newsletter",
+  "politika privatnosti", "uvjeti korištenja", "dodaj u košaricu", "podijelite na", "podijeli na", "share on", "facebook", "twitter", "instagram", "whatsapp", "pročitajte još", "pročitajte i",
+  "povezane vijesti", "ostavite komentar", "odgovori ↓", "�", "https://", "http://", "www.",
+]
+junk_line_start = ["tagovi:", "oznake:"]   # drop a line starting with any of these
+junk_before_number = ["komentari ("]   # drop a line where one is followed by a digit
+junk_ignore = []   # phrases removed from the three lists above without rewriting them
 dedup_lines = true   # drop exact repeated lines (case-insensitive)
 
 [rules]   # true = the rule can reject a document; 'empty' is always on
@@ -27,6 +32,26 @@ exclamation = true   # max_excl_per_100_words
 serbian_markers = true   # Serbian vs Croatian marker words
 archaic = true   # archaic orthography markers
 diacritics = true   # min_diacritics_per_100_words
+
+[markers]   # whole words, case-insensitive: "word" exact, "word*" prefix, "*part*" contains (part <= 8 chars)
+serbian = [   # Serbian / ekavian words (rules.serbian_markers)
+  "takođe", "uopšte", "hiljad*", "vreme", "uvek", "deca", "dece", "decom", "lep", "lepa", "lepo", "lepi",
+  "lepe", "lepu", "lepše", "mleko", "reka", "reke", "sledeć*", "izveštaj*", "preduzeć*", "opštin*", "obaveštenj*", "bezbedn*",
+  "pozorišt*", "fudbal*", "hleb*", "tačno", "tačk*", "uslov*", "istorij*", "hemij*", "nedelj*", "celokup*", "cela", "celu",
+  "gde", "ovde", "negde", "uspeh*", "mesec*", "veka", "vek", "saradnj*", "univerzitet*", "vazduh*", "kafa", "kafu",
+  "kafe", "šargarep*", "paradajz*", "pasulj*", "uspešn*", "izvini", "ćerk*", "dešava*",
+]
+croatian = [   # Croatian counterparts, the other side of the serbian_vs_croatian ratio
+  "također", "tisuć*", "vrijeme", "uvijek", "djeca", "djece", "lijep*", "mlijeko", "rijeka", "rijeke", "sljedeć*", "izvješć*",
+  "poduzeć*", "općin*", "obavijest*", "sigurnost*", "kazališt*", "nogomet*", "kruh*", "točno", "točk*", "uvjet*", "povijest*", "kemij*",
+  "tjedan*", "cjelokup*", "svijet*", "cijel*", "gdje", "ovdje", "negdje", "uspjeh*", "mjesec*", "stoljeć*", "vrlo", "provod*",
+  "suradnj*", "sveučilišt*", "zrak*", "kava", "kavu", "kave", "mrkv*", "rajčic*", "grah*", "uspješn*", "oprosti", "kćer*",
+  "događa*", "glazb*", "obitelj*", "tvrtk*", "zrakoplov*", "kolodvor*", "liječnik*",
+]
+archaic = [   # pre-1960s 'ie' spellings (rules.archaic)
+  "*rieč*", "*riek*", "*viek*", "liep*", "piesn*", "pies*", "tiel*", "dielo*", "sviet*", "svieć*", "vrieme*", "mlie*",
+]
+ignore = []   # patterns removed from the three lists without rewriting them
 
 [limits]
 list_ok = false   # use the *_list values for fragmented_lines (same as --list-ok)
