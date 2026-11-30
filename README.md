@@ -11,7 +11,7 @@ Croatian datasets built on two home GPUs. Data and models live on Hugging Face
 | `generators/` | `racun-hr` (addition/subtraction from facts to column method) and `zadaci-hr` (word problems, percentages, state tracking, logic, equations, long-note lookup): Python generators with every answer computed and asserted, plus the pattern-concentration audit. Datasets: [racun-hr](https://huggingface.co/datasets/croguana/racun-hr), [zadaci-hr](https://huggingface.co/datasets/croguana/zadaci-hr). |
 | `lora/` | LoRA for MiniMind-style models: several named adapters, per-adapter and per-layer (also negative) strengths, merge to plain weights, parent check; CPU self-test. |
 | `eval/` | Paired bootstrap confidence intervals for BalkanBench SLE results; tokenizer fertility (tokens per word) comparison. |
-| `tools/` | `check_leaks.sh`, the pre-commit guard of this repository. |
+| `tools/` | `check_leaks.sh` (pre-commit guard of this repository), `bench_corpus.py` (synthetic benchmark text; CI benchmarks AVX2 vs SSE2 on one x86 CPU and the scalar fallback on ARM, results in the run summary). |
 
 **Paths.** The code comes from a local research workspace. Machine-specific paths are replaced by placeholders
 (`<TINYLMS>`, `<DATA>`, `<HOME>`); set them for your machine. The Rust judge and the generators run standalone
