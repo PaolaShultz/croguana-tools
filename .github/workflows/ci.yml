@@ -35,10 +35,10 @@ jobs:
           python3 ../tools/bench_corpus.py 20000 > /tmp/bench.jsonl
           start=$(date +%s.%N); ./target/release/judge-rs-fast < /tmp/bench.jsonl > /dev/null; end=$(date +%s.%N)
           mb=$(du -m /tmp/bench.jsonl | cut -f1)
-          echo "| build | CPU | time | speed | input |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
-          echo "| ARM64 scalar fallback | $(nproc) cores | $(python3 -c "print(round($end-$start,2))") s | $(python3 -c "print(round(20000/($end-$start)))") docs/s | ${mb} MB |" >> $GITHUB_STEP_SUMMARY
-          echo "output sha256: $(./target/release/judge-rs-fast < /tmp/bench.jsonl | sha256sum | cut -c1-16)" >> $GITHUB_STEP_SUMMARY
+          echo "| build | CPU | time | speed | input |" | tee -a $GITHUB_STEP_SUMMARY
+          echo "|---|---|---|---|---|" | tee -a $GITHUB_STEP_SUMMARY
+          echo "| ARM64 scalar fallback | $(nproc) cores | $(python3 -c "print(round($end-$start,2))") s | $(python3 -c "print(round(20000/($end-$start)))") docs/s | ${mb} MB |" | tee -a $GITHUB_STEP_SUMMARY
+          echo "output sha256: $(./target/release/judge-rs-fast < /tmp/bench.jsonl | sha256sum | cut -c1-16)" | tee -a $GITHUB_STEP_SUMMARY
   bench-x86:
     runs-on: ubuntu-latest
     steps:
@@ -48,15 +48,15 @@ jobs:
         run: |
           python3 ../tools/bench_corpus.py 20000 > /tmp/bench.jsonl
           mb=$(du -m /tmp/bench.jsonl | cut -f1)
-          echo "| build | CPU | time | speed | input |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| build | CPU | time | speed | input |" | tee -a $GITHUB_STEP_SUMMARY
+          echo "|---|---|---|---|---|" | tee -a $GITHUB_STEP_SUMMARY
           cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)
           for v in avx2 sse2; do
             if [ $v = avx2 ]; then f='build.rustflags=["-C","target-feature=+avx2"]'; else f='build.rustflags=[]'; fi
             cargo build --release --locked --config "$f" --target-dir target-$v
             ./target-$v/release/judge-rs-fast < /tmp/bench.jsonl > /tmp/out-$v.jsonl
             start=$(date +%s.%N); ./target-$v/release/judge-rs-fast < /tmp/bench.jsonl > /dev/null; end=$(date +%s.%N)
-            echo "| x86 $v | $cpu | $(python3 -c "print(round($end-$start,2))") s | $(python3 -c "print(round(20000/($end-$start)))") docs/s | ${mb} MB |" >> $GITHUB_STEP_SUMMARY
+            echo "| x86 $v | $cpu | $(python3 -c "print(round($end-$start,2))") s | $(python3 -c "print(round(20000/($end-$start)))") docs/s | ${mb} MB |" | tee -a $GITHUB_STEP_SUMMARY
           done
           cmp /tmp/out-avx2.jsonl /tmp/out-sse2.jsonl && echo "AVX2 and SSE2 outputs identical" | tee -a $GITHUB_STEP_SUMMARY
-          echo "output sha256: $(sha256sum < /tmp/out-avx2.jsonl | cut -c1-16)" >> $GITHUB_STEP_SUMMARY
+          echo "output sha256: $(sha256sum < /tmp/out-avx2.jsonl | cut -c1-16)" | tee -a $GITHUB_STEP_SUMMARY
