@@ -150,12 +150,47 @@ missing diacritics 10).
 ```bash
 cd judge-rs-fast
 nice -n 19 cargo build --release -j 2              # target-cpu=native via .cargo/config.toml
-./target/release/judge-rs-fast [--list-ok] [--threads N] < texts.jsonl > decisions.jsonl
+./target/release/judge-rs-fast [--list-ok] [--threads N] [--config judge.toml] < texts.jsonl > decisions.jsonl
+./target/release/judge-rs-fast --print-config > judge.toml   # full default config with comments
 ./target/release/judge-rs-fast --parquet FILE.parquet [...] [--skip N --limit N] [--list-ok] [--threads N]
 #   same output as: make_sample.py FILE LIMIT SKIP | judge-rs-fast   (all rows by default)
 ./pgo.sh SCRATCH train.jsonl [train-pdf.jsonl]     # optional PGO build -> target-pgo/release/judge-rs-fast
 ./run_equivalence.sh SCRATCH                       # builds, regenerates all samples, compares sha256 (exit 1 on mismatch)
 ```
+
+## Config file (no recompiling)
+
+`--config FILE.toml` switches parts of the engine on or off and overrides thresholds, character sets and word lists at
+run time (added 30 Nov 2026; `src/config.rs`). `--print-config` prints the full default file with comments; the same
+text is in `judge.example.toml`. Every key is optional, a missing key keeps the default, and the defaults reproduce the
+Python reference byte for byte. Unknown keys, wrong types or impossible values stop the run with exit code 2 and a line
+number. Command-line flags (`--list-ok`, `--min-words`, `--max-words`) override the file.
+
+| section | keys |
+|---|---|
+| `[clean]` | `strip_placeholders` (`__WORD__`), `junk_lines` (master switch), `junk_builtin`, `junk_email`, `junk_contains = [...]` and `junk_line_start = [...]` (extra boilerplate phrases; ASCII case-insensitive, other letters as written or upper/lower), `dedup_lines` |
+| `[rules]` | one `true/false` per rejection reason: `cyrillic`, `length`, `non_prose`, `capitalisation`, `word_length`, `function_words`, `repetition`, `fragmented_lines`, `exclamation`, `serbian_markers`, `archaic`, `diacritics` (`empty` is always on; with `length = false` the 65,535-word cap still applies) |
+| `[limits]` | every threshold: `min_words`, `max_words`, `min_alpha`, `max_digit`, `max_upper`, `min/max_mean_word`, `min_stop`, `max_top3gram`, `max_dup3gram`, `min_end_punct`, `max_short_lines` (+ `_list` variants and `list_ok`), `max_excl_per_100_words`, `serbian_min`, `serbian_vs_croatian`, `archaic_min`, `archaic_per_word`, `min_diacritics_per_100_words` |
+| `[chars]` | `cyrillic_chars` + `cyrillic_ignore`, `diacritic_chars` + `diacritic_ignore` (any chars in U+0080–U+07FF, so e.g. Greek can be added to the reject set), `end_punct`, `stop_words` + `stop_words_add` + `stop_words_ignore` (casefolded, at most 16 bytes each) |
+
+```toml
+# example: keep list-like PDF text, accept Slovenian (no đ/ć), extra boilerplate phrase
+[rules]
+serbian_markers = false
+[limits]
+list_ok = true
+min_words = 50
+[chars]
+diacritic_ignore = "ćĆđĐ"
+[clean]
+junk_contains = ["preuzmi aplikaciju"]
+```
+
+Not configurable yet: the Serbian/Croatian/archaic marker word lists and the built-in junk patterns (both are compiled
+from `heuristics.py` regexes by `gen_tables.py`; they can be switched off and extended with `junk_*`, not edited).
+Checked: with no config and with `--print-config` output as config, output is sha256-identical to the previous binary
+(itself identical to Python) on all five equivalence samples (61k docs), at the same speed; each switch was tested on
+FineWeb-2 30k and hand-made documents.
 
 `--min-words/--max-words` exist for `classla.py` (max must stay < 65,536: trigram ids are packed in 16 bits).
 Rerun `gen_tables.py` (pipeline Python) whenever the env's Python, `heuristics.py` or the diacritics pattern change,

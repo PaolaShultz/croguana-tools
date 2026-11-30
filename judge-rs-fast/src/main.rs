@@ -7,6 +7,10 @@
 //!
 //! args: [--list-ok] [--threads N] [--min-words N] [--max-words N]   (defaults 100 / 60000 as in candidates.py)
 //!       [--parquet FILE... [--skip N] [--limit N]]  read the parquet "text" column instead of stdin JSONL
+//!       [--config FILE.toml]  rule switches, thresholds, char sets, word lists (src/config.rs; flags override it)
+//!       [--print-config]      print the full default config and exit
+mod config;
+use config::Config;
 use hashbrown::HashTable;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -207,9 +211,13 @@ struct Tables {
     fold_dense: Vec<u32>,
     fold_sparse: Vec<(u32, u32)>,
     fold_pool: Vec<u8>,
-    cyr: [u64; 4], // bitset over 0x400..0x500
-    dia: [u64; 2], // bitset over 0x100..0x180
-    stop_tab: Vec<(u64, u32)>, // open addressing over (key16.0, len); len 0 = empty
+    cyr: [u64; 32], // bitset over 0..0x800 (config cyrillic set, 2-byte UTF-8 chars only)
+    cyr_leads: Vec<u8>, // UTF-8 lead bytes of the cyrillic set
+    cyr_lead: [bool; 256],
+    dia: [u64; 32], // bitset over 0..0x800
+    end_punct: Vec<u32>,
+    stop_tab: Vec<(u64, u64, u32)>, // open addressing over (key16, len); len 0 = empty
+    stop_shift: u32,
     pats: Vec<Vec<u8>>,
     anchors: Vec<(Vec<u8>, Vec<(u32, u32)>)>,
     anchor_bits: Vec<u64>,
@@ -228,11 +236,7 @@ struct Tables {
 }
 
 const FOLD_DENSE: u32 = 0x2000;
-const STOP_SLOTS: usize = 512;
-#[inline(always)]
-fn stop_slot(a: u64, len: u32) -> usize {
-    (mix(a, 0, len) >> 55) as usize & (STOP_SLOTS - 1)
-}
+const STOP_SLOTS_MIN: usize = 512;
 const M_SR: u8 = 1;
 const M_HR: u8 = 2;
 const M_AR: u8 = 4;
@@ -242,7 +246,7 @@ fn hex(s: &str) -> u32 {
 }
 
 impl Tables {
-    fn new() -> Self {
+    fn new(cfg: &Config) -> Self {
         let mut flags = FLAGS_BIN.to_vec();
         let mut fold_dense = vec![0u32; FOLD_DENSE as usize];
         let mut fold_sparse = Vec::new();
@@ -269,16 +273,33 @@ impl Tables {
                 fold_sparse.push((k, enc));
             }
         }
-        let mut cyr = [0u64; 4];
-        for l in CYRILLIC.lines() {
-            let c = hex(l) - 0x400;
+        let two_byte = |what: &str, ch: char| -> u32 {
+            let c = ch as u32;
+            if !(0x80..0x800).contains(&c) {
+                eprintln!("config: {what} char {ch:?} (U+{c:04X}) must be in U+0080-U+07FF");
+                std::process::exit(2);
+            }
+            c
+        };
+        let mut cyr = [0u64; 32];
+        let mut cyr_leads = Vec::new();
+        let mut cyr_lead = [false; 256];
+        for ch in cfg.cyrillic_set() {
+            let c = two_byte("cyrillic", ch);
             cyr[(c >> 6) as usize] |= 1 << (c & 63);
+            let lead = (0xC0 | (c >> 6)) as u8;
+            if !cyr_lead[lead as usize] {
+                cyr_lead[lead as usize] = true;
+                cyr_leads.push(lead);
+            }
         }
-        let mut dia = [0u64; 2];
-        for l in DIACRITIC.lines() {
-            let c = hex(l) - 0x100;
+        cyr_leads.sort();
+        let mut dia = [0u64; 32];
+        for ch in cfg.diacritic_set() {
+            let c = two_byte("diacritic", ch);
             dia[(c >> 6) as usize] |= 1 << (c & 63);
         }
+        let end_punct: Vec<u32> = cfg.end_punct.chars().map(|c| c as u32).collect();
         // character classes (re.I) -> representative; symbols for marker matching
         let mut reps: Vec<u32> = Vec::new();
         let mut members: Vec<(u32, u32)> = Vec::new();
@@ -331,24 +352,41 @@ impl Tables {
         let mut pats: Vec<Vec<u8>> = Vec::new();
         let mut ac_kind = Vec::new();
         let mut has_email = false;
-        for l in JUNK.lines() {
-            if l == "EMAIL" {
-                has_email = true;
-                continue;
-            }
+        let junk_src: Vec<String> = if !cfg.junk_lines {
+            Vec::new()
+        } else {
+            let mut v: Vec<String> =
+                if cfg.junk_builtin { JUNK.lines().filter(|l| *l != "EMAIL").map(String::from).collect() } else { Vec::new() };
+            has_email = cfg.junk_email && JUNK.lines().any(|l| l == "EMAIL");
+            v.extend(cfg.junk_contains.iter().map(|x| format!("X\t{x}")));
+            v.extend(cfg.junk_line_start.iter().map(|x| format!("Y\t{x}")));
+            v
+        };
+        for l in junk_src.iter().map(|s| s.as_str()) {
             let (k, lit) = l.split_once('\t').unwrap();
-            let kind = match k {
-                "L" => K_LIT,
-                "A" => K_ANCHOR,
-                "D" => K_DEC,
+            let (kind, user) = match k {
+                "L" => (K_LIT, false),
+                "A" => (K_ANCHOR, false),
+                "D" => (K_DEC, false),
+                "X" => (K_LIT, true),
+                "Y" => (K_ANCHOR, true),
                 _ => panic!("junk kind"),
             };
-            // expand non-ASCII literal chars into their (lower, upper) class members
+            // expand non-ASCII literal chars into their (lower, upper) class members; config phrases use the char
+            // as written plus its single-char lower/upper forms
             let mut variants: Vec<Vec<u8>> = vec![if kind == K_ANCHOR { b"\n".to_vec() } else { Vec::new() }];
             for ch in lit.chars() {
                 let c = ch as u32;
                 let opts: Vec<u32> = if c < 128 {
                     vec![(c as u8).to_ascii_lowercase() as u32]
+                } else if user {
+                    let mut o = vec![c];
+                    for x in ch.to_lowercase().chain(ch.to_uppercase()) {
+                        if ch.to_lowercase().count() == 1 && ch.to_uppercase().count() == 1 && !o.contains(&(x as u32)) {
+                            o.push(x as u32);
+                        }
+                    }
+                    o
                 } else {
                     let r = members.iter().find(|&&(m, _)| m == c).unwrap().1;
                     members.iter().filter(|&&(_, rr)| rr == r).map(|&(m, _)| m).collect()
@@ -362,6 +400,10 @@ impl Tables {
                     }
                 }
                 variants = nv;
+                if variants.len() > 4096 {
+                    eprintln!("config: junk phrase {lit:?} has too many case variants; write it in lower case");
+                    std::process::exit(2);
+                }
             }
             for v in variants {
                 pats.push(v);
@@ -472,30 +514,21 @@ impl Tables {
             sym_dense[c as usize] = sy;
         }
         let contains_last = archaic_contains.iter().fold(0u64, |m, &(_, _, pat)| m | (1u64 << (pat & 0xff)));
-        let mut stop_keys: Vec<(u32, u64)> = STOP_TXT
-            .split_whitespace()
-            .map(|w| {
-                assert!(w.len() <= 8);
-                (w.len() as u32, key16(w.as_bytes()).0)
-            })
-            .collect();
-        stop_keys.sort();
-        let mut stop_tab = vec![(0u64, 0u32); STOP_SLOTS];
-        for &(l, a) in &stop_keys {
-            let mut i = stop_slot(a, l);
-            while stop_tab[i].1 != 0 {
-                i = (i + 1) & (STOP_SLOTS - 1);
-            }
-            stop_tab[i] = (a, l);
-        }
-        Tables {
+        let stop_words = cfg.stop_set();
+        let slots = (4 * stop_words.len()).next_power_of_two().max(STOP_SLOTS_MIN);
+        let stop_shift = 64 - slots.trailing_zeros();
+        let mut t = Tables {
             flags,
             fold_dense,
             fold_sparse,
             fold_pool,
             cyr,
+            cyr_leads,
+            cyr_lead,
             dia,
-            stop_tab,
+            end_punct,
+            stop_tab: vec![(0u64, 0u64, 0u32); slots],
+            stop_shift,
             pats,
             anchors,
             anchor_bits,
@@ -511,7 +544,34 @@ impl Tables {
             trie_prefix,
             trie_exact,
             archaic_contains,
+        };
+        // stop words are compared casefolded, so fold them the same way (needs the fold tables above)
+        let mut keys: Vec<(u32, u64, u64)> = Vec::new();
+        for w in &stop_words {
+            let mut f = Vec::new();
+            t.casefold_into(w.as_bytes(), &mut f);
+            if f.is_empty() || f.len() > 16 {
+                eprintln!("config: stop word {w:?} must be 1-16 bytes after casefolding");
+                std::process::exit(2);
+            }
+            let (a, b) = key16(&f);
+            keys.push((f.len() as u32, a, b));
         }
+        keys.sort();
+        keys.dedup();
+        for &(l, a, b) in &keys {
+            let mut i = t.stop_slot(a, b, l);
+            while t.stop_tab[i].2 != 0 {
+                i = (i + 1) & (t.stop_tab.len() - 1);
+            }
+            t.stop_tab[i] = (a, b, l);
+        }
+        t
+    }
+
+    #[inline(always)]
+    fn stop_slot(&self, a: u64, b: u64, len: u32) -> usize {
+        (mix(a, b, len) >> self.stop_shift) as usize
     }
 
     #[inline(always)]
@@ -569,17 +629,18 @@ impl Tables {
     }
 
     #[inline(always)]
-    fn is_stop(&self, a: u64, len: u32) -> bool {
-        let mut i = stop_slot(a, len);
+    fn is_stop(&self, a: u64, b: u64, len: u32) -> bool {
+        let mut i = self.stop_slot(a, b, len);
+        let mask = self.stop_tab.len() - 1;
         loop {
-            let (k, l) = unsafe { *self.stop_tab.get_unchecked(i) };
+            let (k, kb, l) = unsafe { *self.stop_tab.get_unchecked(i) };
             if l == 0 {
                 return false;
             }
-            if k == a && l == len {
+            if k == a && kb == b && l == len {
                 return true;
             }
-            i = (i + 1) & (STOP_SLOTS - 1);
+            i = (i + 1) & mask;
         }
     }
 
@@ -753,6 +814,7 @@ pub struct Params {
     list_ok: bool,
     min_words: usize,
     max_words: usize,
+    c: Config,
 }
 
 /// `'\n'.join(' '.join(l.split()) for l in src.split('\n') if l.split())`, prefixed with '\n', into b.
@@ -850,9 +912,9 @@ fn last_char(t: &[u8], end: usize) -> u32 {
 
 impl Scratch {
     /// heuristics.clean_text, result in self.t. Returns false if t is empty.
-    fn clean_text(&mut self, tb: &Tables) {
+    fn clean_text(&mut self, tb: &Tables, p: &Params) {
         // re.sub(r'__[A-Z]+__', '', text)
-        let src: &[u8] = if memchr::memmem::find(&self.text, b"__").is_some() {
+        let src: &[u8] = if p.c.strip_placeholders && memchr::memmem::find(&self.text, b"__").is_some() {
             let t = &self.text;
             let o = &mut self.noted;
             o.clear();
@@ -919,6 +981,9 @@ impl Scratch {
             }
             if self.junk[li] {
                 kept_all = false;
+                continue;
+            }
+            if !p.c.dedup_lines {
                 continue;
             }
             let (key, tag, off): (&[u8], u32, usize) = if !has_cf && !self.special {
@@ -1141,19 +1206,25 @@ impl Scratch {
     }
 
     fn judge(&mut self, tb: &Tables, p: &Params) -> Result<usize, &'static str> {
-        // CYRILLIC.search(text): all members have lead byte 0xD0/0xD1
-        {
+        // CYRILLIC.search(text): every member is a 2-byte char; scan for its lead bytes (default: 0xD0/0xD1)
+        if p.c.cyrillic && !tb.cyr_leads.is_empty() {
             let t = &self.text;
-            for i in memchr::memchr2_iter(0xD0, 0xD1, t) {
+            let hit = |i: usize| {
                 let c = (((t[i] as u32) & 0x1F) << 6) | (t[i + 1] as u32 & 0x3F);
-                let k = c - 0x400;
-                if tb.cyr[(k >> 6) as usize] >> (k & 63) & 1 != 0 {
-                    return Err("cyrillic");
-                }
+                tb.cyr[(c >> 6) as usize] >> (c & 63) & 1 != 0
+            };
+            let found = match tb.cyr_leads[..] {
+                [a] => memchr::memchr_iter(a, t).any(hit),
+                [a, b] => memchr::memchr2_iter(a, b, t).any(hit),
+                [a, b, c] => memchr::memchr3_iter(a, b, c, t).any(hit),
+                _ => (0..t.len()).any(|i| tb.cyr_lead[t[i] as usize] && hit(i)),
+            };
+            if found {
+                return Err("cyrillic");
             }
         }
         lap!(1);
-        self.clean_text(tb);
+        self.clean_text(tb, p);
         lap!(4);
         // 16 zero bytes of padding so word keys can be loaded without bounds branches; removed again below
         let tlen = self.t.len();
@@ -1173,7 +1244,7 @@ impl Scratch {
             *nlines += 1;
             *tok_all += k;
             *short += (k < 5) as usize;
-            if matches!(last, 0x2e | 0x21 | 0x3f | 0x3a | 0x22 | 0x201d | 0xbb | 0x29 | 0x2026) {
+            if tb.end_punct.contains(&last) {
                 *tok_end += k;
             }
         };
@@ -1220,9 +1291,8 @@ impl Scratch {
                     wm |= m as u64;
                     carry_w |= (m >> 64) as u64;
                 }
-                if (0x100..0x180).contains(&c) {
-                    let kk = c - 0x100;
-                    dia += (tb.dia[(kk >> 6) as usize] >> (kk & 63) & 1) as usize;
+                if c < 0x800 {
+                    dia += (tb.dia[(c >> 6) as usize] >> (c & 63) & 1) as usize;
                 }
             }
             wm &= valid;
@@ -1268,21 +1338,22 @@ impl Scratch {
         if n == 0 || chars == 0 {
             return Err("empty");
         }
-        if n < p.min_words {
+        let c = &p.c;
+        if c.length && n < p.min_words {
             return Err("too short");
         }
-        if n > p.max_words {
+        if n > if c.length { p.max_words } else { config::HARD_MAX_WORDS } {
             return Err("too long");
         }
         let nf = n as f64;
-        if (alpha as f64 / chars as f64) < 0.72 || digit as f64 / chars as f64 > 0.08 {
+        if c.non_prose && ((alpha as f64 / chars as f64) < c.min_alpha || digit as f64 / chars as f64 > c.max_digit) {
             return Err("non-prose characters");
         }
-        if upper as f64 / alpha.max(1) as f64 > 0.12 {
+        if c.capitalisation && upper as f64 / alpha.max(1) as f64 > c.max_upper {
             return Err("capitalisation noise");
         }
         let mean_word = wchars as f64 / nf;
-        if !(3.6 <= mean_word && mean_word <= 8.5) {
+        if c.word_length && !(c.min_mean_word <= mean_word && mean_word <= c.max_mean_word) {
             return Err("word length outlier");
         }
         lap!(5);
@@ -1346,7 +1417,7 @@ impl Scratch {
                     } else {
                         0
                     };
-                    let st = cl <= 8 && tb.is_stop(a, cl);
+                    let st = cl <= 16 && tb.is_stop(a, b, cl);
                     let id = self.uniq.len() as u32;
                     self.uniq.push(Uniq { off: off as u32, raw: u32::MAX, raw_len: 0, mcount: 0, stop: st });
                     self.wslots[slot] = Slot { a, b, len: cl, id: id + 1 };
@@ -1373,11 +1444,11 @@ impl Scratch {
             prof::cnt(0, n as u64);
             prof::cnt(1, self.uniq.len() as u64);
         }
-        if (stop as f64 / nf) < 0.12 {
+        if c.function_words && (stop as f64 / nf) < c.min_stop {
             return Err("few function words");
         }
         let (mut top, mut dup) = (0.0f64, 0.0f64);
-        if n >= 3 {
+        if n >= 3 && c.repetition {
             // open addressing, linear probing, Fibonacci hashing; key + 1 so that 0 marks an empty slot
             let cap = (2 * (n - 2)).next_power_of_two().max(16);
             let shift = 64 - cap.trailing_zeros();
@@ -1418,20 +1489,27 @@ impl Scratch {
             top = (mx as usize * 3) as f64 / nf;
             dup = d as f64 / (n - 2).max(1) as f64;
         }
-        if top > 0.12 || dup > 0.25 {
+        if top > c.max_top3gram || dup > c.max_dup3gram {
             return Err("repetition");
         }
         lap!(7);
         let end_punct = tok_end as f64 / tok_all.max(1) as f64;
         let short_lines = short as f64 / nlines as f64;
-        if !p.list_ok && (end_punct < 0.7 || short_lines > 0.5) {
+        if c.fragmented_lines && !p.list_ok && (end_punct < c.min_end_punct || short_lines > c.max_short_lines) {
             return Err("fragmented lines");
         }
-        if p.list_ok && (end_punct < 0.5 || short_lines > 0.7) {
+        if c.fragmented_lines && p.list_ok && (end_punct < c.min_end_punct_list || short_lines > c.max_short_lines_list) {
             return Err("fragmented lines");
         }
-        if (100 * excl) as f64 / nf > 2.0 {
+        if c.exclamation && (100 * excl) as f64 / nf > c.max_excl_per_100_words {
             return Err("exclamation noise");
+        }
+        if !(c.serbian_markers || c.archaic) {
+            return if c.diacritics && (100 * dia) as f64 / nf < c.min_diacritics_per_100_words {
+                Err("missing diacritics")
+            } else {
+                Ok(n)
+            };
         }
         let (mut sr, mut hr, mut ar) = (0usize, 0usize, 0usize);
         #[cfg(feature = "prof")]
@@ -1453,13 +1531,13 @@ impl Scratch {
             ar += (m & M_AR != 0) as usize;
         }
         lap!(8);
-        if sr >= 2 && (sr as f64) > hr as f64 * 0.5 {
+        if c.serbian_markers && sr >= c.serbian_min && (sr as f64) > hr as f64 * c.serbian_vs_croatian {
             return Err("serbian markers");
         }
-        if ar >= 6 && (ar as f64) > nf * 0.004 {
+        if c.archaic && ar >= c.archaic_min && (ar as f64) > nf * c.archaic_per_word {
             return Err("archaic orthography");
         }
-        if (100 * dia) as f64 / nf < 7.0 {
+        if c.diacritics && (100 * dia) as f64 / nf < c.min_diacritics_per_100_words {
             return Err("missing diacritics");
         }
         Ok(n)
@@ -1813,9 +1891,9 @@ fn run_parquet(tb: &Tables, p: &Params, scratch: &mut [Scratch], out: &mut impl 
     }
 }
 
-fn tables() -> &'static Tables {
+fn tables(cfg: &Config) -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
-    let t = T.get_or_init(Tables::new);
+    let t = T.get_or_init(|| Tables::new(cfg));
     if std::env::var_os("JUDGE_DEBUG").is_some() {
         eprintln!("patterns: {}, anchors: {}", t.ac_kind.len(), t.anchors.len());
     }
@@ -1824,7 +1902,25 @@ fn tables() -> &'static Tables {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let mut p = Params { list_ok: false, min_words: 100, max_words: 60000 };
+    // the config file first, so that the flags below override it
+    let mut cfg = Config::default();
+    for k in 1..args.len() {
+        match args[k].as_str() {
+            "--config" => {
+                let f = args.get(k + 1).expect("--config FILE");
+                cfg = Config::load(f).unwrap_or_else(|e| {
+                    eprintln!("config: {e}");
+                    std::process::exit(2)
+                });
+            }
+            "--print-config" => {
+                print!("{}", Config::default().to_toml());
+                return;
+            }
+            _ => {}
+        }
+    }
+    let mut p = Params { list_ok: cfg.list_ok, min_words: cfg.min_words, max_words: cfg.max_words, c: cfg };
     let mut threads = 1usize;
     let (mut skip, mut limit, mut parquet) = (0usize, usize::MAX, Vec::<String>::new());
     let mut k = 1;
@@ -1851,6 +1947,7 @@ fn main() {
                 k += 1;
                 limit = args[k].parse().expect("--limit N");
             }
+            "--config" => k += 1,
             "--parquet" => {
                 while k + 1 < args.len() && !args[k + 1].starts_with("--") {
                     k += 1;
@@ -1862,7 +1959,7 @@ fn main() {
         k += 1;
     }
     assert!(threads >= 1 && p.max_words < 65536, "trigram ids are packed in 16 bits");
-    let tb = tables();
+    let tb = tables(&p.c);
     let mut scratch: Vec<Scratch> = (0..threads).map(|_| Scratch::default()).collect();
     let mut stdout = std::io::BufWriter::with_capacity(1 << 22, std::io::stdout().lock());
     if parquet.is_empty() {

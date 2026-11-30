@@ -21,6 +21,19 @@ jobs:
         working-directory: judge-rs-fast
         run: |
           printf '%s\n' '{"text":"Ovo je kratak tekst."}' | ./target/release/judge-rs-fast
+      - name: Config tests (parser unit tests; printed default config must not change the output)
+        working-directory: judge-rs-fast
+        run: |
+          cargo test --release --locked --config 'build.rustflags=[]'
+          ./target/release/judge-rs-fast --print-config > /tmp/default.toml
+          cmp /tmp/default.toml judge.example.toml
+          python3 ../tools/bench_corpus.py 5000 > /tmp/b.jsonl
+          ./target/release/judge-rs-fast < /tmp/b.jsonl > /tmp/a.out
+          ./target/release/judge-rs-fast --config /tmp/default.toml < /tmp/b.jsonl > /tmp/c.out
+          cmp /tmp/a.out /tmp/c.out
+          printf '[rules]\nlength = false\n' > /tmp/off.toml
+          ./target/release/judge-rs-fast --config /tmp/off.toml < /tmp/b.jsonl > /tmp/d.out
+          ! cmp -s /tmp/a.out /tmp/d.out
   arm64-native:
     runs-on: ubuntu-24.04-arm
     steps:

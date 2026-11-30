@@ -1,0 +1,68 @@
+# judge-rs-fast configuration. Use with --config FILE. Every key is optional: a missing key keeps the
+# built-in default, and the defaults below reproduce the Python reference (curated-v2 candidates.judge)
+# byte for byte. Command-line flags (--list-ok, --min-words, --max-words) override the file.
+# Output reasons: empty, cyrillic, too short, too long, non-prose characters, capitalisation noise,
+# word length outlier, few function words, repetition, fragmented lines, exclamation noise,
+# serbian markers, archaic orthography, missing diacritics.
+
+[clean]   # text cleaning before the rules
+strip_placeholders = true   # remove __WORD__ tokens
+junk_lines = true   # drop boilerplate lines (master switch for the three below)
+junk_builtin = true   # built-in phrases: cookie, prijavite se, all rights reserved, ...
+junk_email = true   # lines containing an e-mail address
+junk_contains = []   # extra: drop a line containing any of these (ASCII case-insensitive, other letters as written or upper/lower)
+junk_line_start = []   # extra: drop a line starting with any of these
+dedup_lines = true   # drop exact repeated lines (case-insensitive)
+
+[rules]   # true = the rule can reject a document; 'empty' is always on
+cyrillic = true   # any char of chars.cyrillic_chars rejects the document
+length = true   # min_words / max_words (off: max stays capped at 65535)
+non_prose = true   # min_alpha / max_digit
+capitalisation = true   # max_upper
+word_length = true   # min_mean_word / max_mean_word
+function_words = true   # min_stop (share of words in chars.stop_words)
+repetition = true   # max_top3gram / max_dup3gram
+fragmented_lines = true   # end punctuation and short lines
+exclamation = true   # max_excl_per_100_words
+serbian_markers = true   # Serbian vs Croatian marker words
+archaic = true   # archaic orthography markers
+diacritics = true   # min_diacritics_per_100_words
+
+[limits]
+list_ok = false   # use the *_list values for fragmented_lines (same as --list-ok)
+min_words = 100   # words = \w+ runs after cleaning
+max_words = 60000   # at most 65535
+min_alpha = 0.72   # letters / chars
+max_digit = 0.08   # digits / chars
+max_upper = 0.12   # upper-case / letters
+min_mean_word = 3.6   # mean word length in chars
+max_mean_word = 8.5
+min_stop = 0.12   # stop words / words
+max_top3gram = 0.12   # 3 x count of the most common word trigram / words
+max_dup3gram = 0.25   # trigrams occurring more than once / trigrams
+min_end_punct = 0.7   # share of words on lines ending in chars.end_punct
+max_short_lines = 0.5   # share of lines with < 5 words
+min_end_punct_list = 0.5   # the same two when list_ok
+max_short_lines_list = 0.7
+max_excl_per_100_words = 2.0   # '!' per 100 words
+serbian_min = 2   # reject if serbian >= this and serbian > croatian x ratio
+serbian_vs_croatian = 0.5
+archaic_min = 6   # reject if archaic >= this and archaic > words x ratio
+archaic_per_word = 0.004
+min_diacritics_per_100_words = 7.0   # chars of chars.diacritic_chars per 100 words
+
+[chars]   # sets are strings of characters; *_ignore removes chars from the set without rewriting it
+cyrillic_chars = "ЂЉЊЋЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюяђљњћџ"   # any chars in U+0080-U+07FF (e.g. add Greek)
+cyrillic_ignore = ""
+diacritic_chars = "ĆćČčĐđŠšŽž"   # any chars in U+0080-U+07FF
+diacritic_ignore = ""
+end_punct = ".!?:\"”»)…"   # a line ending in one of these counts as finished
+stop_words = [   # function words, compared casefolded, at most 16 bytes each
+  "a", "ali", "bi", "bila", "bili", "bilo", "bio", "biti", "da", "i", "ili", "iz",
+  "je", "jer", "još", "kad", "kada", "kako", "kao", "koja", "koje", "koji", "li", "mogu",
+  "može", "na", "ne", "nije", "o", "od", "onda", "ovo", "po", "s", "sa", "sam",
+  "samo", "se", "smo", "ste", "su", "sve", "ta", "taj", "tako", "te", "to", "u",
+  "već", "za", "će", "što",
+]
+stop_words_add = []
+stop_words_ignore = []
