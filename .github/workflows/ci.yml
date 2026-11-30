@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leak check (secrets, local paths, e-mails, artifacts)
+        run: bash tools/check_leaks.sh --all
+      - name: Python syntax
+        run: python3 -m py_compile $(git ls-files '*.py')
+      - name: Build Rust judge (portable, no target-cpu=native)
+        working-directory: judge-rs-fast
+        env:
+          RUSTFLAGS: ""
+        run: cargo build --release --locked --config 'build.rustflags=[]'
+      - name: Smoke test
+        working-directory: judge-rs-fast
+        run: |
+          printf '%s\n' '{"text":"Ovo je kratak tekst."}' | ./target/release/judge-rs-fast
