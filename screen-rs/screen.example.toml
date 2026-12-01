@@ -1,0 +1,19 @@
+# screen-rs configuration. Use with --config FILE. Every key is optional: a missing key keeps the
+# built-in default, and the defaults reproduce the Python reference (pack_v85.py screen, neardup.py)
+# exactly. Command-line flags override the file; --print-config prints the effective configuration.
+
+items = ["items.jsonl"]   # item JSONL files {"id","text"} (tools/export_items.py); ids unique over all files
+threshold = 0.5   # flag a document when hits / item_grams >= threshold
+report = 0.0   # also list every (document, item) >= report under "report" (0 = off)
+n = 5   # shingle size in words
+min_grams = 8   # items with fewer distinct shingles are not judged
+lowercase = true   # Python str.lower() before the word split
+word_pattern = '\w+'   # '\w+' = exact Python re.U \w+; anything else = a Rust regex
+skip_prefixes = ["full-en-", "mid-en-"]   # skip streams (file name without .jsonl.gz) with these prefixes
+threads = 4   # worker threads (0 = all cores)
+readers = 2   # files decompressed concurrently
+output = "best"   # "best": [item, c] per document; "all": [[item, c], ...] every item >= threshold
+
+[stream_threshold]   # per-stream threshold overrides, e.g. "full-hr-ovh-math" = 0.6
+# "full-hr-ovh-math" = 0.6
+# "mid-hr-exams" = 0.3
