@@ -6,9 +6,10 @@ are in the v8.4 mid streams and the SFT sample). v8.4 learned "only the number" 
 bare-answer replies open with <think> and run out of budget.
 
 Rule from v8.5 on:  a think block appears  <=>  the prompt invites thinking.
-  - BARE prompt (asks for only the number / letter / result / a short answer) + think block -> split by a stable hash
-    of the row id:  A) same prompt, think removed, bare answer only;  B) the bare cue replaced by an INVITE+bare cue
-    ("Razmisli, a zatim napiši samo konačni broj."), think kept.
+  - BARE prompt (asks for only the number / letter / result / a short answer) + think block -> split by DIFFICULTY
+    (v2.1, user 1 Dec; v2 used a 50/50 hash split): EASY (mental-sized, see hard()) -> think removed, bare answer only;
+    HARD -> the bare cue replaced by an INVITE+bare cue ("Razmisli, a zatim napiši samo konačni broj."), think kept.
+    So the model never trains on "only the number" for a computation it cannot do without written working.
   - Think block without any cue -> an invite cue is appended to the prompt (so thinking is always asked for).
   - No think block -> unchanged (visible worked steps in the answer are not affected).
 Cue strings are software (generator-style templates). Used by the v8.5 SFT builder and the v8.5 mid/anneal packers.
@@ -38,6 +39,23 @@ def _en(text):
     return bool(re.search(r'\b(the|what|how|answer|give|only)\b', text, re.I)) and not re.search(r'[čćžšđ]', text, re.I)
 
 
+NUM = re.compile(r'(?<![\d.,])\d+(?:[.,]\d+)?')
+MULDIV = re.compile(r'\d\s*[×x*:/÷]\s*\d|puta|podijel|dijeli|posto|%', re.I)
+
+
+def hard(prompt):
+    """v2.1 (1 Dec 2026, user: split by difficulty, not 50/50). A bare-answer task is HARD (needs written working at 0.12B)
+    when: any number has 4+ digits; or the prompt has 3+ numbers (multi-step, state tracking); or it multiplies,
+    divides or takes a percentage with a number >= 100 or with two numbers >= 10 (57 × 63 is hard, 12 × 7 easy). Otherwise it is EASY (mental-sized) and is answered bare."""
+    nums = [float(n.replace(',', '.')) for n in NUM.findall(prompt)]
+    if not nums:
+        return False  # non-numeric (logic, lookup in a note): the answer can be given directly
+    if max(nums) >= 1000 or len(nums) >= 3:
+        return True
+    s = sorted(nums)
+    return bool(MULDIV.search(prompt)) and (s[-1] >= 100 or (len(s) >= 2 and s[-2] >= 10))
+
+
 def has_think(msg):
     return bool(msg.get('reasoning_content')) or '<think>' in (msg.get('content') or '')
 
@@ -63,12 +81,12 @@ def apply(messages, rid):
         return messages, 'invited'
     en = _en(u)
     if BARE.search(u):
-        if _h(rid) % 2 == 0:  # A: obey the bare instruction, no thinking
+        if not hard(u):  # A (easy, mental-sized): obey the bare instruction, no thinking
             out[ai] = strip_think(out[ai])
             if not out[ai]['content']:
                 return messages, 'unchanged'
             return out, 'bare_stripped'
-        cue = (INVITE_EN if en else INVITE_HR)[_h(rid, 'c') % 3]  # B: invite thinking explicitly, keep the think block
+        cue = (INVITE_EN if en else INVITE_HR)[_h(rid, 'c') % 3]  # B (hard): invite thinking explicitly, keep the think block
         new_u, n = BARE_SENT.subn(' ' + cue, u, count=1)
         out[ui] = dict(out[ui], content=re.sub(r'\s+\n', '\n', new_u).strip() if n else u.rstrip() + ' ' + cue)
         return out, 'bare_to_invite'
@@ -89,8 +107,12 @@ def bare_ok(prompt, answer):
 if __name__ == '__main__':  # self-test on a few made-up rows (software strings)
     r1 = [dict(role='user', content='Koliko je 1128 - 71? Odgovori samo konačnim brojem.'),
           dict(role='assistant', content='1057', reasoning_content='1128 - 71 = 1057')]
-    for rid in ('x1', 'x2', 'x3', 'x4'):
+    for rid in ('x1', 'x2'):
         m, a = apply(r1, rid); print(a, '|', m[0]['content'], '|', m[1])
+    r3 = [dict(role='user', content='Koliko je 47 + 38? Odgovori samo konačnim brojem.'), dict(role='assistant', content='85', reasoning_content='47 + 38 = 85')]
+    print(apply(r3, 'z1'))
+    for q in ('Koliko je 2280469 - 45055?', 'Koliko je 12 × 7?', 'Koliko je 120 × 7?', 'Počni od 12, dodaj 5, oduzmi 7.', 'Je li 129 paran broj?', 'Koliko je posto 72 od 480?'):
+        print(hard(q), q)
     r2 = [dict(role='user', content='Je li Delta proizvela Jake32?'), dict(role='assistant', content='Ne.', reasoning_content='...')]
     print(apply(r2, 'y1'))
     print(bare_ok('Koliko je 2+2? Odgovori samo konačnim brojem.', '<think>2+2=4</think>4'), bare_ok('Koliko je 2+2? Odgovori samo konačnim brojem.', '4'))

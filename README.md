@@ -35,5 +35,5 @@ emit about 30,500 rows whose prompt asks for **only the final answer** ("Odgovor
 brojem.", ...) while the answer opens with a thinking block. A model trained on them learns that "only the number" means
 "think first" and ignores the instruction: in our 0.12B model the probability that a bare-answer reply starts with `<think>`
 rose from 11% to 61% over two pretraining passes. Use `generators/think_policy.py` on the generator output
-(**a thinking block only when the prompt invites it**; `generators/build_v2_think.py` shows how the v2 datasets were
+(**a thinking block only when the prompt invites it**, v2.1: easy tasks answer plainly, hard ones get an explicit invitation to think; `generators/build_v2_think.py` shows how the v2 datasets were
 made). The v1 datasets stay published as historical (our v8.4 model was trained on them); use v2.

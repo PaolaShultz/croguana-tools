@@ -1,8 +1,8 @@
-"""Build croguana/racun-hr-v2 and croguana/zadaci-hr-v2 (1 Dec 2026, user: mark the flawed datasets historical and
+"""Build croguana/racun-hr-v2 and croguana/zadaci-hr-v2, now v2.1 with the difficulty split (1 Dec 2026, user: mark the flawed datasets historical and
 publish fixed ones). v2 = the published v1 rows with the v8.5 think policy applied
 (prepared/minimind-posttraining-v8.5/think-policy/think_policy.py): a thinking block appears only when the prompt invites
-it. Rows: same ids, same order; bare-answer prompts with a think block are split 50/50 by a stable hash of the id into
-"think removed" or "cue changed to an explicit invite, think kept"; uninvited thinking gets an invite cue. Worksheets
+it. Rows: same ids, same order; bare-answer prompts with a think block are split by difficulty (think_policy.hard: easy -> 
+"think removed", hard -> "cue changed to an explicit invite, think kept"); uninvited thinking gets an invite cue. Worksheets
 (sheet) and rows without thinking are byte-identical to v1. Writes publish/<repo>-v2/{data,source,README.md,stats.json}.
 """
 import json, shutil, sys
