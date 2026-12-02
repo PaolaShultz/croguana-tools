@@ -7,7 +7,7 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Leak check (secrets, local paths, e-mails, artifacts)
         run: bash tools/check_leaks.sh --all
       - name: Python syntax
@@ -37,7 +37,7 @@ jobs:
   arm64-native:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Rust
         run: command -v cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && echo "$HOME/.cargo/bin" >> $GITHUB_PATH)
       - name: Build and smoke-test on ARM (scalar fallback path)
@@ -55,7 +55,7 @@ jobs:
   bench-x86:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build AVX2 and SSE2 variants, benchmark on the same CPU
         working-directory: judge-rs-fast
         run: |
