@@ -2,7 +2,8 @@
 
 Tool code behind [CroGuana](https://huggingface.co/spaces/croguana/croguana): Croatian language models and open
 Croatian datasets built on two home GPUs. Data and models live on Hugging Face
-([huggingface.co/croguana](https://huggingface.co/croguana)); this repository holds only code.
+([huggingface.co/croguana](https://huggingface.co/croguana)); this repository holds only code. The models are Croatian, but the code, comments and skills are in English on purpose: we hope
+they are useful to other projects and languages too.
 
 | folder | what it is |
 |---|---|
