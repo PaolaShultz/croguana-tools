@@ -1,5 +1,6 @@
 ---
 name: cross-check
+license: MIT
 description: Compare evaluation numbers WITH EACH OTHER and against what is plausible, and tell the user in plain words when they do not add up ("this score is too high given that one is at chance"). Use at every readout or results table, whenever two or more scores, losses or probes for the same model are reported, when a claim compares models or versions, before any number goes into a paper, email, model card or public page, and whenever the user asks "is this good?". The user is not an ML engineer and relies on the assistant to raise these contradictions unprompted.
 ---
 
@@ -54,6 +55,15 @@ Checked and consistent: <short list of pairs compared>
 ```
 Then record each open contradiction in the project's open-items file until it is explained or fixed. A claim that
 fails a check is reported at the level the evidence supports (see `test-audit` "Output").
+
+## Background and credits
+Related ideas: Dekoninck et al. 2024 ConStat, plausibility of a score against related tests (arXiv:2405.16281);
+Schaeffer et al. 2023, smooth loss vs sharp accuracy (arXiv:2304.15004); Dodge et al. 2019 and Biderman et al. 2024 on
+comparable reporting (arXiv:1909.03004, arXiv:2405.14782); Miller 2024, error bars for evals (arXiv:2411.00640);
+Singh et al. 2025, the Leaderboard Illusion, on averages and selective reporting (arXiv:2504.20879). Related agent
+skill: `audit-benchmark-results` in https://github.com/shreyasavant/llmbenchmark. What this skill adds: a fixed set of
+contradiction pairs checked at every readout, and reporting them first in plain words for readers who are not ML
+engineers. Companion skill: `test-audit` (each test on its own).
 
 ## Local tools (optional)
 Project paths, reference rows and known cases may live in `LOCAL.md` next to this file. The skill works without it.
