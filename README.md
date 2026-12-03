@@ -32,6 +32,21 @@ cd judge-rs-fast && cargo build --release        # target-cpu=native is set in .
 assistants (Claude Code, Codex). The filter heuristics, generators and tests are original; the model code builds on
 [MiniMind](https://github.com/jingyaogong/minimind) (Apache-2.0). Licence: MIT.
 
+
+## Install the skills (Claude Code)
+
+The two agent skills in `skills/` (`test-audit`, `cross-check`) are packaged as the plugin `eval-audit-skills`; this
+repository is its marketplace:
+
+```
+/plugin marketplace add PaolaShultz/croguana-tools
+/plugin install eval-audit-skills@croguana-tools
+```
+
+From a shell: `claude plugin marketplace add PaolaShultz/croguana-tools` and
+`claude plugin install eval-audit-skills@croguana-tools`. Other agents that read `SKILL.md` files can use the folders
+in `skills/` directly (e.g. `npx skills add PaolaShultz/croguana-tools`).
+
 ## Known flaw in the v1 generators (1 Dec 2026)
 `generators/racun-hr/gen.py` (column, expr) and `generators/zadaci-hr/gen.py` (logika, postotci, stanje, wordprob4, zapisi)
 emit about 30,500 rows whose prompt asks for **only the final answer** ("Odgovori samo konačnim brojem.", "Odgovori jednim

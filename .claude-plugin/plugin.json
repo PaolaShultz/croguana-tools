@@ -1,0 +1,10 @@
+{
+  "name": "eval-audit-skills",
+  "version": "1.0.0",
+  "description": "Two agent skills for trusting evaluation numbers: test-audit (audit each test, scorer and grader before trusting its score) and cross-check (compare results with each other and flag numbers that do not add up, in plain words).",
+  "author": { "name": "Tomislav Kraljević Shome" },
+  "homepage": "https://github.com/PaolaShultz/croguana-tools/tree/main/skills",
+  "repository": "https://github.com/PaolaShultz/croguana-tools",
+  "license": "MIT",
+  "keywords": ["evaluation", "benchmarks", "llm", "contamination", "shortcuts", "audit", "machine-learning"]
+}

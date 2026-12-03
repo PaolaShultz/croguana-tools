@@ -1,0 +1,15 @@
+{
+  "name": "croguana-tools",
+  "owner": { "name": "Tomislav Kraljević Shome" },
+  "metadata": { "description": "Agent skills from the CroGuana project (Croatian language models); code and skills are in English for reuse." },
+  "plugins": [
+    {
+      "name": "eval-audit-skills",
+      "source": "./",
+      "description": "test-audit and cross-check: audit evaluation tests and cross-check results before trusting a number.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "category": "development"
+    }
+  ]
+}
