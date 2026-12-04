@@ -60,7 +60,8 @@ fails a check is reported at the level the evidence supports (see `test-audit` "
 Related ideas: Dekoninck et al. 2024 ConStat, plausibility of a score against related tests (arXiv:2405.16281);
 Schaeffer et al. 2023, smooth loss vs sharp accuracy (arXiv:2304.15004); Dodge et al. 2019 and Biderman et al. 2024 on
 comparable reporting (arXiv:1909.03004, arXiv:2405.14782); Miller 2024, error bars for evals (arXiv:2411.00640);
-Singh et al. 2025, the Leaderboard Illusion, on averages and selective reporting (arXiv:2504.20879). Related agent
+Singh et al. 2025, the Leaderboard Illusion, on selective disclosure of best-of-many private variants and data-access
+asymmetries that distort a leaderboard (arXiv:2504.20879). Related agent
 skill: `audit-benchmark-results` in https://github.com/shreyasavant/llmbenchmark. What this skill adds: a fixed set of
 contradiction pairs checked at every readout, and reporting them first in plain words for readers who are not ML
 engineers. Companion skill: `test-audit` (each test on its own).

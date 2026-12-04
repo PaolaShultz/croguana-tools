@@ -99,13 +99,13 @@ dated file next to the readout and link it.
 - Never report a check as done when it was not run; say "not run" (borrowed from `audit-benchmark-results`, below).
 
 ## Background and credits
-The checks are not new; this skill packages them as one per-readout procedure. Q1 floors and letter priors: Robinson &
-Wingate 2022 (arXiv:2210.12353), Zheng et al. 2023 (arXiv:2309.03882). Q2 shortcuts: Gururangan et al. 2018
+The checks are not new; this skill packages them as one per-readout procedure. Q1 floors and letter priors: Robinson,
+Rytting & Wingate 2022 (arXiv:2210.12353), Zheng et al. 2023 (arXiv:2309.03882). Q2 shortcuts: Gururangan et al. 2018
 (arXiv:1803.02324), Poliak et al. 2018 (arXiv:1805.01042), Geirhos et al. 2020 (arXiv:2004.07780), Balepur et al. 2024
 (choices-only, arXiv:2402.12483). Q3 cue vs content: Ribeiro et al. 2020 CheckList (arXiv:2005.04118), Gardner et al.
 2020 contrast sets (arXiv:2004.02709), Pezeshkpour & Hruschka 2023 option order (arXiv:2308.11483). Q5 leakage: Kapoor
 & Narayanan 2022 (arXiv:2207.07048), Oren et al. 2023 (arXiv:2310.17623), Yang et al. 2023 (arXiv:2311.04850),
-lm-evaluation-harness decontamination docs. Q6 graders: Shankar et al. 2024 (arXiv:2404.12272), Panickssery et al. 2024
+lm-evaluation-harness decontamination docs (https://github.com/EleutherAI/lm-evaluation-harness/blob/main/docs/decontamination.md). Q6 graders: Shankar et al. 2024 (arXiv:2404.12272), Panickssery et al. 2024
 (arXiv:2404.13076). Q7 and benchmark checklists: Zhu et al. 2025 Agentic Benchmark Checklist (arXiv:2507.02825),
 Reuel et al. 2024 BetterBench (arXiv:2411.12990), Bean et al. 2025 construct validity (arXiv:2511.04703). Related
 agent skills: `audit-benchmark-results` in https://github.com/shreyasavant/llmbenchmark (broad results audit) and
